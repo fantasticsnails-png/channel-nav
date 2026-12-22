@@ -13,10 +13,38 @@
   };
   var SAT = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
   var FT = 0.3048;
+  var DEM = 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_all/ImageServer';
+  var DATUM = 0.45;        // metres: NAVD88 sits this far above chart datum (MLLW) at St. Petersburg
+  var mode = 'drive', tideFt = null, tideName = '';
+
+  // Water colours by depth, from NOAA's high-resolution seafloor survey (about 10 ft per pixel).
+  // [shallowest ft, deepest ft, colour]; depths are below low tide, or below the current tide level.
+  var BANDS = [[30, 999, [20, 60, 120]], [15, 30, [24, 84, 150]], [9, 15, [28, 110, 175]], [6, 9, [30, 140, 190]],
+    [4, 6, [40, 170, 195]], [3, 4, [70, 195, 190]], [2, 3, [120, 215, 190]], [1, 2, [175, 230, 185]],
+    [0, 1, [225, 235, 170]], [-2.5, 0, [240, 222, 160]]];
+  function tideUsed() { return (S.tide === 'now' && tideFt !== null) ? Math.round(tideFt * 2) / 2 : 0; }
+  function depthQuery() {
+    var t = tideUsed(), rng = [], out = [], cm = [];
+    function elev(ft) { return +(-((ft - t) * FT + DATUM)).toFixed(3); }
+    BANDS.forEach(function (b, i) {
+      rng.push(b[1] > 900 ? -500 : elev(b[1]), elev(b[0])); out.push(i + 1); cm.push([i + 1].concat(b[2]));
+    });
+    var rule = { rasterFunction: 'Colormap', rasterFunctionArguments: { Colormap: cm, Raster: {
+      rasterFunction: 'Remap', rasterFunctionArguments: { InputRanges: rng, OutputValues: out, AllowUnmatched: false } } } };
+    return DEM + '/exportImage?f=image&bboxSR=3857&imageSR=3857&size=512,512&format=png32' +
+      '&interpolation=RSP_BilinearInterpolation&renderingRule=' + encodeURIComponent(JSON.stringify(rule));
+  }
+  // Depth below low tide (ft) at a point, from the same survey. cb(null) if unavailable or dry land.
+  function fetchDepth(lat, lon, cb) {
+    fetch(DEM + '/identify?geometry=' + lon + ',' + lat + '&geometryType=esriGeometryPoint&sr=4326&returnGeometry=false&returnCatalogItems=false&f=json')
+      .then(function (r) { return r.json(); })
+      .then(function (d) { var v = parseFloat(d.value); cb(isNaN(v) ? null : (-v - DATUM) / FT); })
+      .catch(function () { cb(null); });
+  }
 
   // ---- Saved settings
   var defaults = { chart: 'paper', overlay: false, color: '0', depth: '2', safety: '6',
-                   speed: 'kt', track: true, awake: true, look: true, notes: false };
+                   speed: 'kt', track: true, awake: true, look: true, notes: false, tide: 'low' };
   var S = Object.assign({}, defaults, load('cn.settings', {}));
   function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -54,9 +82,9 @@
     ] } } });
   }
 
-  function makeChart(kind, transparent) {
+  function makeChart(kind, transparent, layers) {
     return L.tileLayer.wms(WMS[kind], {
-      layers: S.notes ? '0,1,2,3,4,5,6,7,9,10,11,12' : '0,1,2,3,4,6,7,9,10,11,12', format: 'image/png', version: '1.3.0',
+      layers: layers || (S.notes ? '0,1,2,3,4,5,6,7,9,10,11,12' : '0,1,2,3,4,6,7,9,10,11,12'), format: 'image/png', version: '1.3.0',
       transparent: !!transparent, opacity: transparent ? 0.75 : 1,
       tileSize: 512, detectRetina: false, maxZoom: 19, keepBuffer: 3,
       display_params: displayParams(),
@@ -64,7 +92,27 @@
     });
   }
 
+  var DepthLayer = L.TileLayer.extend({
+    getTileUrl: function (c) {
+      var R = 20037508.342789244, w = 2 * R / Math.pow(2, c.z + this.options.zoomOffset), x0 = -R + c.x * w, y1 = R - c.y * w;
+      return this._url + '&bbox=' + [x0, y1 - w, x0 + w, y1].join(',');
+    }
+  });
+  var depthLayer = null;
   function rebuildLayers() {
+    if (depthLayer) { map.removeLayer(depthLayer); depthLayer = null; }
+    if (S.chart === 'depth') {
+      if (chartLayer) { map.removeLayer(chartLayer); chartLayer = null; }
+      if (satLayer) { map.removeLayer(satLayer); }
+      satLayer = L.tileLayer(SAT, { maxZoom: 19, maxNativeZoom: 18, attribution: 'Imagery: Esri' }).addTo(map);
+      depthLayer = new DepthLayer(depthQuery(), { tileSize: 512, zoomOffset: -1, maxZoom: 19, maxNativeZoom: 17, opacity: 0.9,
+        attribution: 'Depths: NOAA NCEI' }).addTo(map);
+      // Markers, obstructions, bridges and names from the chart on top; depth areas and land left out.
+      chartLayer = makeChart('paper', true, '3,4,6,7,9,10,11,12').addTo(map);
+      chartLayer.setOpacity(1);
+      document.body.classList.toggle('night', false);
+      return;
+    }
     if (chartLayer) { map.removeLayer(chartLayer); chartLayer = null; }
     if (satLayer) { map.removeLayer(satLayer); satLayer = null; }
     var wantSat = S.chart === 'sat' || S.overlay;
@@ -181,7 +229,8 @@
     $('acc').textContent = '±' + Math.round(fix.acc / FT);
     $('coords').textContent = fmtCoord(fix.lat, 'N', 'S') + '  ' + fmtCoord(fix.lon, 'E', 'W');
 
-    if (follow) recenter(false); else $('btnRecenter').hidden = false;
+    if (mode === 'chart') { if (follow) recenter(false); else $('btnRecenter').hidden = false; }
+    driveUpdate(spd);
     updateNav();
     refreshStatus();
   }
@@ -265,8 +314,8 @@
   });
   $('btnRecenter').addEventListener('click', function () { setFollow(true); });
   check('optLook', 'look', function () { paintFollow(); if (follow && fix) recenter(true); });
-  $('btnZoomIn').addEventListener('click', function () { map.zoomIn(1); });
-  $('btnZoomOut').addEventListener('click', function () { map.zoomOut(1); });
+  $('btnZoomIn').addEventListener('click', function () { if (mode === 'drive') driveZoom(0.5); else map.zoomIn(1); });
+  $('btnZoomOut').addEventListener('click', function () { if (mode === 'drive') driveZoom(-0.5); else map.zoomOut(1); });
   $('btnMenu').addEventListener('click', function () { closeSheets('panel'); $('panel').hidden = !$('panel').hidden; });
   $('btnClose').addEventListener('click', function () { $('panel').hidden = true; });
   $('btnClearTrack').addEventListener('click', function () { track = []; trackLine.setLatLngs([]); save('cn.track', track); });
@@ -320,7 +369,7 @@
       wptMarkers[w.id] = m;
     });
   }
-  function saveWpts() { save('cn.wpts', wpts); save('cn.go', goId); drawWpts(); drawList(); updateNav(); }
+  function saveWpts() { save('cn.wpts', wpts); save('cn.go', goId); drawWpts(); drivePins(); drawList(); updateNav(); }
   function addWpt(lat, lon) {
     var n = 1; while (wpts.some(function (w) { return w.name === 'Pin ' + n; })) n++;
     var w = { id: 'w' + Date.now(), name: 'Pin ' + n, lat: lat, lon: lon, type: 'wpt', note: '' };
@@ -349,7 +398,7 @@
       b.addEventListener('click', function () {
         var auto = /^Pin \d+$/.test(w.name) || TYPES.some(function (x) { return w.name === x.n; });
         w.type = t.k; if (auto && t.k !== 'wpt') { w.name = t.n; $('wName').value = w.name; }
-        save('cn.wpts', wpts); drawWpts(); updateNav(); paintTypes(w);
+        save('cn.wpts', wpts); drawWpts(); drivePins(); updateNav(); paintTypes(w);
       });
       box.appendChild(b);
     });
@@ -373,9 +422,9 @@
   }
   function updateNav() {
     var w = goId ? findWpt(goId) : null;
-    if (!w) { $('navbar').hidden = true; routeLine.setLatLngs([]); return; }
+    if (!w) { $('navbar').hidden = true; routeLine.setLatLngs([]); driveNav(null); return; }
     $('navbar').hidden = false; $('nbName').textContent = 'TO ' + w.name;
-    if (!fix) { $('nbInfo').textContent = 'Waiting for GPS…'; routeLine.setLatLngs([]); return; }
+    if (!fix) { $('nbInfo').textContent = 'Waiting for GPS…'; routeLine.setLatLngs([]); driveNav(w, null); return; }
     var a = [fix.lat, fix.lon], b = [w.lat, w.lon], dist = map.distance(a, b);
     routeLine.setLatLngs([a, b]);
     var s = fmtDist(dist) + '  ·  ' + ('00' + Math.round(bearing(a, b)) % 360).slice(-3) + '°';
@@ -384,6 +433,7 @@
       s += '  ·  ' + (min < 1 ? '<1 min' : min < 90 ? Math.round(min) + ' min' : (min / 60).toFixed(1) + ' hr');
     }
     $('nbInfo').textContent = s;
+    driveNav(w, dist, bearing(a, b));
     var near = dist < Math.max(30, fix.acc * 2);
     if (near && !arrived) toast('Arrived at ' + w.name);
     arrived = near;
@@ -405,7 +455,7 @@
   });
   $('wName').addEventListener('input', function () {
     var w = findWpt(openId); if (!w) return;
-    w.name = this.value.trim() || 'Pin'; save('cn.wpts', wpts); drawWpts(); updateNav();
+    w.name = this.value.trim() || 'Pin'; save('cn.wpts', wpts); drawWpts(); drivePins(); updateNav();
   });
   $('wNote').addEventListener('input', function () {
     var w = findWpt(openId); if (!w) return; w.note = this.value; save('cn.wpts', wpts);
@@ -422,7 +472,147 @@
   $('wDone').addEventListener('click', function () { $('wptSheet').hidden = true; openId = null; });
   $('nbStop').addEventListener('click', function () { goId = null; saveWpts(); });
 
+  // ---- Tide (nearest NOAA station), used for "right now" depths
+  var STATIONS = [['8726520', 'St. Petersburg', 27.7606, -82.6269], ['8726724', 'Clearwater Beach', 27.9783, -82.8317],
+    ['8726384', 'Port Manatee', 27.6387, -82.5621], ['8726607', 'Old Port Tampa', 27.8578, -82.5528], ['8726674', 'East Bay', 27.9230, -82.4214]];
+  function fetchTide() {
+    var p = fix ? [fix.lat, fix.lon] : HOME, best = STATIONS[0], bd = Infinity;
+    STATIONS.forEach(function (st) { var d = map.distance(p, [st[2], st[3]]); if (d < bd) { bd = d; best = st; } });
+    fetch('https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?date=latest&station=' + best[0] +
+      '&product=water_level&datum=MLLW&units=english&time_zone=lst_ldt&format=json&application=channelnav')
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var v = d && d.data && parseFloat(d.data[0].v); if (isNaN(v)) throw 0;
+        var before = tideUsed(); tideFt = v; tideName = best[1];
+        $('tideInfo').textContent = 'Tide now: ' + (v >= 0 ? '+' : '') + v.toFixed(1) + ' ft above low-tide level (' + tideName + ' gauge)';
+        if (tideUsed() !== before) refreshDepth();
+      })
+      .catch(function () { if (tideFt === null) $('tideInfo').textContent = 'Tide: not available right now'; });
+  }
+  function refreshDepth() {
+    if (S.chart === 'depth') rebuildLayers();
+    if (dmap && dmap.getSource('depth')) dmap.getSource('depth').setTiles([depthQuery() + '&bbox={bbox-epsg-3857}']);
+  }
+  seg('segTide', 'tide', refreshDepth);
+  fetchTide(); setInterval(fetchTide, 6 * 60000);
+
+  // Tap the chart for the surveyed depth at that spot.
+  map.on('click', function (e) {
+    fetchDepth(e.latlng.lat, e.latlng.lng, function (ft) {
+      if (ft === null) { toast('No depth data here'); return; }
+      if (ft < -1) { toast('Dry land'); return; }
+      var msg = 'About ' + Math.max(0, ft).toFixed(1) + ' ft at low tide';
+      if (tideFt !== null) msg += ' · ' + Math.max(0, ft + tideFt).toFixed(1) + ' ft right now';
+      toast(msg);
+    });
+  });
+
+  // ---- Drive view: 3D chase camera behind the boat, water coloured by real depth
+  var dmap = null, dZoom = 16.2, dMarkers = [], dLast = null, dDepthAt = 0, dDepthPos = null;
+  var EMPTY = { type: 'FeatureCollection', features: [] };
+  function line(coords) { return { type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: {} }; }
+  function initDrive() {
+    if (!window.maplibregl) return false;
+    try {
+      dmap = new maplibregl.Map({
+        container: 'drive', interactive: false, attributionControl: { compact: true }, maxPitch: 80,
+        center: [fix ? fix.lon : HOME[1], fix ? fix.lat : HOME[0]], zoom: dZoom, pitch: 70, bearing: course || 0,
+        style: { version: 8,
+          sources: {
+            sat: { type: 'raster', tiles: [SAT], tileSize: 256, maxzoom: 18, attribution: 'Imagery: Esri' },
+            depth: { type: 'raster', tiles: [depthQuery() + '&bbox={bbox-epsg-3857}'], tileSize: 512, maxzoom: 16, attribution: 'Depths: NOAA NCEI' },
+            aids: { type: 'raster', tileSize: 512, minzoom: 12, maxzoom: 17, attribution: 'Markers: NOAA',
+              tiles: [WMS.paper + '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=6&STYLES=&CRS=EPSG:3857&WIDTH=512&HEIGHT=512&FORMAT=image/png&TRANSPARENT=true&BBOX={bbox-epsg-3857}'] },
+            track: { type: 'geojson', data: EMPTY }, route: { type: 'geojson', data: EMPTY }
+          },
+          layers: [
+            { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': 0.35, 'raster-contrast': 0.1 } },
+            { id: 'depth', type: 'raster', source: 'depth', paint: { 'raster-opacity': 0.9 } },
+            { id: 'track', type: 'line', source: 'track', paint: { 'line-color': '#ff2fd0', 'line-width': 3, 'line-opacity': 0.8 } },
+            { id: 'routeCase', type: 'line', source: 'route', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#1a1300', 'line-width': 12, 'line-opacity': 0.55 } },
+            { id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#ffe14a', 'line-width': 7 } },
+            { id: 'aids', type: 'raster', source: 'aids' }
+          ],
+          sky: { 'sky-color': '#4aa8ee', 'horizon-color': '#ffe1b5', 'fog-color': '#cfe9f7',
+                 'sky-horizon-blend': 0.7, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.55, 'atmosphere-blend': 0.6 }
+        }
+      });
+      dmap.on('load', function () { drivePins(); driveUpdate(lastSpd, true); });
+      return true;
+    } catch (e) { dmap = null; return false; }
+  }
+  function driveZoom(d) { dZoom = Math.max(13.5, Math.min(18, dZoom + d)); driveUpdate(lastSpd, true); }
+  function drivePins() {
+    if (!dmap) return;
+    dMarkers.forEach(function (m) { m.remove(); }); dMarkers = [];
+    wpts.forEach(function (w) {
+      var t = typeOf(w), el = document.createElement('div'); el.className = 'dpin' + (w.id === goId ? ' active' : '');
+      var dot = document.createElement('div'); dot.className = 'dot'; dot.textContent = t.e; dot.style.background = t.c;
+      var tag = document.createElement('div'); tag.className = 'tag'; tag.textContent = w.name;
+      el.appendChild(dot); el.appendChild(tag);
+      el.addEventListener('click', function () { openWpt(w.id); });
+      dMarkers.push(new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([w.lon, w.lat]).addTo(dmap));
+    });
+  }
+  function driveUpdate(spd, snap) {
+    var moving = spd !== null && spd !== undefined && spd > 0.5;
+    $('dSpd').textContent = (spd === null || spd === undefined) ? '--' : (spd * (S.speed === 'kt' ? 1.94384 : 2.23694)).toFixed(1);
+    $('dSpdU').textContent = S.speed;
+    $('boat3d').classList.toggle('moving', moving);
+    if (!goId) { $('dEta').textContent = course === null ? '---°' : ('00' + Math.round(course) % 360).slice(-3) + '°'; $('dEtaL').textContent = 'course'; }
+    if (!dmap || mode !== 'drive' || !fix) return;
+    var view = { center: [fix.lon, fix.lat], zoom: dZoom, pitch: 70, bearing: course === null ? dmap.getBearing() : course,
+                 padding: { top: Math.round(window.innerHeight * 0.5), bottom: 0, left: 0, right: 0 } };
+    if (snap || !dLast) dmap.jumpTo(view);
+    else { view.duration = Math.min(1500, Math.max(300, Date.now() - dLast)); view.easing = function (t) { return t; }; dmap.easeTo(view); }
+    dLast = Date.now();
+    $('dCompassSvg').style.transform = 'rotate(' + (-view.bearing) + 'deg)';
+    if (dmap.getSource('track')) {
+      dmap.getSource('track').setData(S.track && track.length > 1 ? line(track.slice(-3000).map(function (p) { return [p[1], p[0]]; })) : EMPTY);
+      var w = goId ? findWpt(goId) : null;
+      dmap.getSource('route').setData(w ? line([[fix.lon, fix.lat], [w.lon, w.lat]]) : EMPTY);
+    }
+    // Surveyed depth under the boat (not a depth sounder): refresh every few seconds while moving.
+    var here = [fix.lat, fix.lon];
+    if (Date.now() - dDepthAt > 4000 && (!dDepthPos || map.distance(dDepthPos, here) > 8)) {
+      dDepthAt = Date.now(); dDepthPos = here;
+      fetchDepth(fix.lat, fix.lon, function (ft) {
+        $('dDepth').textContent = ft === null ? '--' : '~' + Math.max(0, ft + (tideFt || 0)).toFixed(0);
+      });
+    }
+  }
+  function driveNav(w, dist, brg) {
+    $('dNav').hidden = !w; $('dStop').hidden = !w;
+    if (!w) return;
+    if (dist === null || dist === undefined) { $('dNavDist').textContent = '--'; $('dNavHint').textContent = w.name; return; }
+    $('dNavDist').textContent = fmtDist(dist).toUpperCase();
+    var hint = w.name, rot = 0;
+    if (course !== null && lastSpd !== null && lastSpd > 0.5) {
+      var diff = ((brg - course + 540) % 360) - 180, a = Math.abs(diff), side = diff > 0 ? 'right' : 'left';
+      rot = diff;
+      hint = a < 10 ? 'Straight ahead' : a < 45 ? 'Bear ' + side : a < 135 ? 'Turn ' + side : 'Behind you';
+      hint += ' · ' + w.name;
+      var min = dist / lastSpd / 60;
+      $('dEta').textContent = min < 1 ? '<1' : min < 90 ? String(Math.round(min)) : (min / 60).toFixed(1);
+      $('dEtaL').textContent = min < 90 ? 'min' : 'hr';
+    } else { $('dEta').textContent = '--'; $('dEtaL').textContent = 'min'; }
+    $('dArrow').style.transform = 'rotate(' + rot + 'deg)';
+    $('dNavHint').textContent = hint;
+  }
+  function setMode(m) {
+    if (m === 'drive' && !dmap && !initDrive()) { m = 'chart'; toast('3D view is not available on this device'); }
+    mode = m;
+    document.body.classList.toggle('drive', m === 'drive');
+    $('btnMode').textContent = m === 'drive' ? '🗺️' : '🚤';
+    if (m === 'drive') { dmap.resize(); driveUpdate(lastSpd, true); }
+    else { map.invalidateSize(); if (fix) setFollow(true); else paintFollow(); }
+  }
+  $('btnMode').addEventListener('click', function () { closeSheets(); setMode(mode === 'drive' ? 'chart' : 'drive'); wakeOn(); });
+  $('dStop').addEventListener('click', function () { goId = null; saveWpts(); });
+  window.addEventListener('resize', function () { if (dmap && mode === 'drive') { dmap.resize(); driveUpdate(lastSpd, true); } });
+
   drawWpts(); updateNav(); paintFollow();
+  setMode('drive');
   rebuildLayers();
   startGps();
   wakeOn();

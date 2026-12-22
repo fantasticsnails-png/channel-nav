@@ -10,10 +10,42 @@
 <meta name="theme-color" content="#0b1c2c">
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="app.css?v=3">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="app.css?v=5">
 </head>
 <body>
 <div id="map"></div>
+
+<!-- Drive view: 3D chase camera -->
+<div id="drive"></div>
+<div id="boat3d">
+  <svg viewBox="0 0 200 320" id="boatSvg">
+    <defs><linearGradient id="wakeGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".55" stop-color="#fff" stop-opacity=".6"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+    <g id="wake">
+      <path class="wk w1" d="M100 150 C60 200 30 260 5 320 L60 320 C75 270 90 215 100 185 C110 215 125 270 140 320 L195 320 C170 260 140 200 100 150Z"/>
+      <path class="wk w2" d="M100 175 C85 215 75 270 72 320 L128 320 C125 270 115 215 100 175Z"/>
+    </g>
+    <ellipse cx="100" cy="132" rx="40" ry="64" fill="rgba(0,20,40,.28)"/>
+    <path d="M100 18 C128 44 138 92 136 150 L134 176 Q100 186 66 176 L64 150 C62 92 72 44 100 18Z" fill="#fdfdfd" stroke="#1d3557" stroke-width="3"/>
+    <path d="M100 30 C120 52 128 92 127 146 L126 168 Q100 176 74 168 L73 146 C72 92 80 52 100 30Z" fill="#e6edf3"/>
+    <rect x="80" y="92" width="40" height="34" rx="6" fill="#f8fafc" stroke="#1d3557" stroke-width="2.5"/>
+    <rect x="76" y="84" width="48" height="26" rx="5" fill="#1d3557" opacity=".92"/>
+    <circle cx="100" cy="132" r="8" fill="#e63946" stroke="#1d3557" stroke-width="2"/>
+    <rect x="84" y="144" width="32" height="14" rx="3" fill="#cbd5e1" stroke="#1d3557" stroke-width="2"/>
+    <rect x="90" y="172" width="20" height="24" rx="5" fill="#111827" stroke="#000" stroke-width="1.5"/>
+  </svg>
+</div>
+<div id="dCompass"><svg viewBox="0 0 48 48" id="dCompassSvg"><path d="M24 6 L31 26 L24 22 L17 26Z" fill="#ff5a3c"/><text x="24" y="40" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">N</text></svg></div>
+<div id="dNav" hidden>
+  <svg viewBox="0 0 48 48" id="dArrow"><path d="M24 5 L40 26 L30 26 L30 43 L18 43 L18 26 L8 26Z" fill="#fff"/></svg>
+  <div><div id="dNavDist">--</div><div id="dNavHint"></div></div>
+</div>
+<div id="dBar">
+  <div class="c"><b id="dSpd">--</b><small id="dSpdU">kt</small></div>
+  <div class="c"><b id="dDepth">--</b><small>ft deep</small></div>
+  <div class="c" id="dEtaCell"><b id="dEta">---°</b><small id="dEtaL">course</small></div>
+  <button id="dStop" hidden>✕</button>
+</div>
 
 <!-- Top readout -->
 <div id="hud">
@@ -26,6 +58,7 @@
 <!-- Right-side buttons -->
 <div id="buttons">
   <button id="btnWpt" title="My spots">⚑</button>
+  <button id="btnMode" title="Chart / look around">🗺️</button>
   <button id="btnFollow" class="on" title="Follow my boat">◎</button>
   <button id="btnZoomIn" title="Zoom in">＋</button>
   <button id="btnZoomOut" title="Zoom out">－</button>
@@ -75,6 +108,7 @@
   <div class="row seg" id="segChart">
     <button data-v="paper">NOAA chart</button>
     <button data-v="enc">ECDIS style</button>
+    <button data-v="depth">Depth map</button>
     <button data-v="sat">Satellite</button>
   </div>
   <label class="row"><input type="checkbox" id="optOverlay"> Chart over satellite (see sandbars)</label>
@@ -90,6 +124,11 @@
     <button data-v="2">Feet</button>
     <button data-v="1">Meters</button>
   </div>
+  <div class="row seg" id="segTide">
+    <button data-v="low">At low tide</button>
+    <button data-v="now">Right now (with tide)</button>
+  </div>
+  <div class="fine" id="tideInfo">Tide: loading…</div>
   <label class="row">Darker blue + hatching = shallower than
     <select id="optSafety">
       <option value="3">3 ft</option><option value="4">4 ft</option><option value="6">6 ft</option>
@@ -113,6 +152,7 @@
 </div>
 
 <script src="vendor/leaflet.js"></script>
-<script src="app.js?v=3"></script>
+<script src="vendor/maplibre-gl.js"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
