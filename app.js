@@ -21,7 +21,9 @@
   // [shallowest ft, deepest ft, colour]; depths are below low tide, or below the current tide level.
   var BANDS = [[30, 999, [20, 60, 120]], [15, 30, [24, 84, 150]], [9, 15, [28, 110, 175]], [6, 9, [30, 140, 190]],
     [4, 6, [40, 170, 195]], [3, 4, [70, 195, 190]], [2, 3, [120, 215, 190]], [1, 2, [175, 230, 185]],
-    [0, 1, [225, 235, 170]], [-2.5, 0, [240, 222, 160]]];
+    [0, 1, [225, 235, 170]]];
+  // Anything the survey puts at or above low-tide level is left clear so the satellite photo shows:
+  // that is either a drying flat or, in canals, water the survey laser could not see the bottom of.
   function tideUsed() { return (S.tide === 'now' && tideFt !== null) ? Math.round(tideFt * 2) / 2 : 0; }
   function depthQuery() {
     var t = tideUsed(), rng = [], out = [], cm = [];
@@ -87,7 +89,7 @@
 
   function makeChart(kind, transparent, layers) {
     return L.tileLayer.wms(WMS[kind], {
-      layers: layers || (S.notes ? '0,1,2,3,4,5,6,7,9,10,11,12' : '0,1,2,3,4,6,7,9,10,11,12'), format: 'image/png', version: '1.3.0',
+      layers: layers || (S.notes ? '0,1,2,3,4,5,6,7,9,10,11' : '0,1,2,3,4,6,7,9,10,11'), format: 'image/png', version: '1.3.0',
       transparent: !!transparent, opacity: transparent ? 0.75 : 1,
       tileSize: 512, detectRetina: false, maxZoom: 19, keepBuffer: 3,
       display_params: displayParams(),
@@ -113,7 +115,7 @@
       depthLayer = new DepthLayer(depthQuery(), { tileSize: 512, zoomOffset: -1, maxZoom: 19, maxNativeZoom: 17, opacity: 0.9,
         attribution: 'Depths: NOAA NCEI' }).addTo(map);
       // Markers, obstructions, bridges and names from the chart on top; depth areas and land left out.
-      chartLayer = makeChart('paper', true, '3,4,6,7,9,10,11,12').addTo(map);
+      chartLayer = makeChart('paper', true, '3,4,6,7,9,10,11').addTo(map);
       chartLayer.setOpacity(1);
       document.body.classList.toggle('night', false);
       return;
@@ -439,7 +441,8 @@
       .then(function (r) {
         routeBusy = false; if (goId !== w.id) return;
         route = r; routeKey = key; routeFail = '';
-        if (!quiet) toast('Route: ' + fmtDist(r.meters) + ' · shallowest about ' + Math.max(0, r.shallowest).toFixed(1) + ' ft');
+        if (!quiet) toast('Route: ' + fmtDist(r.meters) + (r.shallowest < 900 ? ' · shallowest about ' + Math.max(0, r.shallowest).toFixed(1) + ' ft' : '') +
+          (r.canalMeters > 30 ? ' · includes ' + fmtDist(r.canalMeters) + ' of canal with no depth data' : ''));
         updateNav();
       })
       .catch(function (e) {
@@ -594,6 +597,7 @@
         cSound.clearLayers();
         (d.samples || []).forEach(function (sm) {
           var v = parseFloat(sm.value); if (isNaN(v)) return;
+          if ((-v - DATUM) / FT < 0.25) return;
           var ft = (-v - DATUM) / FT + tideUsed(); if (ft < 0.5) return;
           var cls = 'dsound' + (ft < +S.safety / 2 ? ' bad' : ft < +S.safety ? ' warn' : '');
           L.marker([sm.location.y, sm.location.x], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0],
@@ -607,7 +611,8 @@
   map.on('click', function (e) {
     fetchDepth(e.latlng.lat, e.latlng.lng, function (ft) {
       if (ft === null) { toast('No depth data here'); return; }
-      if (ft < -1) { toast('Dry land'); return; }
+      if (ft < -2.5) { toast('Dry land'); return; }
+      if (ft < 0.25) { toast('No depth here: a canal the survey could not see into, or a flat that dries at low tide'); return; }
       var msg = 'About ' + Math.max(0, ft).toFixed(1) + ' ft at low tide';
       if (tideFt !== null) msg += ' · ' + Math.max(0, ft + tideFt).toFixed(1) + ' ft right now';
       toast(msg);
@@ -688,6 +693,7 @@
         dSound.forEach(function (m) { m.remove(); }); dSound = [];
         (d.samples || []).forEach(function (sm) {
           var v = parseFloat(sm.value); if (isNaN(v)) return;
+          if ((-v - DATUM) / FT < 0.25) return;
           var ft = (-v - DATUM) / FT + tideUsed(); if (ft < 0.5) return;
           var el = document.createElement('div');
           el.className = 'dsound' + (ft < +S.safety / 2 ? ' bad' : ft < +S.safety ? ' warn' : '');
@@ -790,7 +796,7 @@
     if (Date.now() - dDepthAt > 4000 && (!dDepthPos || map.distance(dDepthPos, here) > 8)) {
       dDepthAt = Date.now(); dDepthPos = here;
       fetchDepth(fix.lat, fix.lon, function (ft) {
-        $('dDepth').textContent = ft === null ? '--' : '~' + Math.max(0, ft + tideUsed()).toFixed(0);
+        $('dDepth').textContent = (ft === null || ft < 0.25) ? '--' : '~' + Math.max(0, ft + tideUsed()).toFixed(0);
       });
     }
   }

@@ -97,14 +97,28 @@
     var ax = mx(o.from[1]), ay = my(o.from[0]), bx = mx(o.to[1]), by = my(o.to[0]);
     var span = Math.hypot(bx - ax, by - ay), pad = Math.max(2200, span * 0.4);
     var x0 = Math.min(ax, bx) - pad, x1 = Math.max(ax, bx) + pad, y0 = Math.min(ay, by) - pad, y1 = Math.max(ay, by) + pad;
-    var cell = Math.max(9, Math.max(x1 - x0, y1 - y0) / 1300);          // Mercator metres per cell (about 8 m on the water at best)
+    var cell = Math.max(9, Math.max(x1 - x0, y1 - y0) / 1800);          // Mercator metres per cell (about 8 m on the water at best)
     var W = Math.ceil((x1 - x0) / cell), H = Math.ceil((y1 - y0) / cell);
     x1 = x0 + W * cell; y0 = y1 - H * cell;
     var ground = cell * Math.cos(o.from[0] * Math.PI / 180);            // real metres per cell
 
     return fetchGrid(o, [x0, y0, x1, y1], W, H).then(function (depth) {
       var N = W * H, open = new Uint8Array(N), i, x, y;
-      for (i = 0; i < N; i++) open[i] = depth[i] >= o.minDepth ? 1 : 0;
+      // Canals: the survey laser often cannot see the bottom of a narrow canal and records the water
+      // surface instead, so it reads as "dry". A cell at about water level with land close by on two
+      // opposite sides is treated as canal water of unknown depth: allowed, but only when needed.
+      var canal = new Uint8Array(N), reach = Math.max(2, Math.ceil(70 / ground));
+      var AX = [1, 0, 1, 1], AY = [0, 1, 1, -1];
+      function landWithin(cx, cy, dx, dy) {
+        for (var k = 1; k <= reach; k++) { var X = cx + dx * k, Y = cy + dy * k; if (X < 0 || Y < 0 || X >= W || Y >= H) return false; if (depth[Y * W + X] < -90) return true; }
+        return false;
+      }
+      for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+        i = y * W + x;
+        if (depth[i] < -90 || depth[i] >= o.minDepth) continue;   // land, or already deep enough
+        for (var a = 0; a < 4; a++) if (landWithin(x, y, AX[a], AY[a]) && landWithin(x, y, -AX[a], -AY[a])) { canal[i] = 1; break; }
+      }
+      for (i = 0; i < N; i++) open[i] = (depth[i] >= o.minDepth || canal[i]) ? 1 : 0;
 
       // Distance (in cells) from each open cell to the nearest blocked one, to keep the route off the edges.
       var edge = new Float32Array(N), BIG = 1e6;
@@ -120,6 +134,7 @@
       var cost = new Float32Array(N);
       for (i = 0; i < N; i++) {
         if (!open[i]) continue;
+        if (canal[i]) { cost[i] = 3; continue; }
         var c = 1, spare = depth[i] - o.minDepth;
         if (spare < 3) c += (3 - spare) * 0.9;                           // thin water costs more
         if (edge[i] < want) c += (want - edge[i]) / want * 3;            // hugging a shoal costs more
@@ -153,14 +168,14 @@
       }
       if (!found) throw new Error('noroute');
 
-      var cells = [], shallowest = Infinity;
-      for (i = ti; i !== -1; i = from[i]) { cells.push([i % W, Math.floor(i / W)]); if (depth[i] < shallowest) shallowest = depth[i]; }
+      var cells = [], shallowest = 999, canalCells = 0;
+      for (i = ti; i !== -1; i = from[i]) { cells.push([i % W, Math.floor(i / W)]); if (canal[i]) canalCells++; else if (depth[i] < shallowest) shallowest = depth[i]; }
       cells.reverse();
       var pts = smooth(smooth(simplify(cells, 0.9)));
       var coords = pts.map(function (p) { return [latOf(y1 - (p[1] + 0.5) * cell), lonOf(x0 + (p[0] + 0.5) * cell)]; });
       var meters = 0;
       for (i = 1; i < pts.length; i++) meters += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) * ground;
-      return { coords: coords, meters: meters, shallowest: shallowest, cellMeters: ground };
+      return { coords: coords, meters: meters, shallowest: shallowest, canalMeters: canalCells * ground * 1.1, cellMeters: ground };
     });
   }
 
