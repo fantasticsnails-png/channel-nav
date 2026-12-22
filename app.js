@@ -44,7 +44,7 @@
 
   // ---- Saved settings
   var defaults = { chart: 'depth', overlay: false, color: '0', depth: '2', safety: '6',
-                   speed: 'kt', track: true, awake: true, look: true, notes: false, tide: 'now' };
+                   speed: 'kt', track: true, awake: true, look: true, notes: false, tide: 'now', draft: '2.5' };
   var S = Object.assign({}, defaults, load('cn.settings', {}));
   // One-time switch for people who opened the earlier version: survey depth map and tide-adjusted depths.
   if (!S.v2) { S.chart = 'depth'; S.tide = 'now'; S.v2 = true; try { localStorage.setItem('cn.settings', JSON.stringify(S)); } catch (e) {} }
@@ -305,6 +305,8 @@
   check('optNotes', 'notes', rebuildLayers);
   check('optTrack', 'track', function () { if (S.track) trackLine.addTo(map); else map.removeLayer(trackLine); });
   check('optAwake', 'awake', function () { if (S.awake) wakeOn(); else wakeOff(); });
+  $('optDraft').value = S.draft;
+  $('optDraft').addEventListener('change', function () { S.draft = this.value; save('cn.settings', S); updateNav(); });
   $('optSafety').value = S.safety;
   $('optSafety').addEventListener('change', function () { S.safety = this.value; save('cn.settings', S); rebuildLayers(); });
   $('spdUnit').textContent = S.speed;
@@ -424,21 +426,79 @@
       box.appendChild(r);
     });
   }
+  // ---- Routing: a path over water deep enough for the boat (see router.js)
+  var route = null, routeKey = '', routeBusy = false, routeFail = '', routeAt = 0, navLine = null;
+  function routeParams(w) { return w.id + '|' + w.lat + '|' + w.lon + '|' + S.draft + '|' + tideUsed(); }
+  function planRoute(w, quiet) {
+    if (routeBusy || !fix || !window.ChannelRouter) return;
+    var key = routeParams(w);
+    routeBusy = true; routeAt = Date.now();
+    if (!quiet) toast('Finding a route through deep water…');
+    ChannelRouter.plan({ from: [fix.lat, fix.lon], to: [w.lat, w.lon], minDepth: +S.draft, tide: tideUsed(), dem: DEM, datum: DATUM })
+      .then(function (r) {
+        routeBusy = false; if (goId !== w.id) return;
+        route = r; routeKey = key; routeFail = '';
+        if (!quiet) toast('Route: ' + fmtDist(r.meters) + ' · shallowest about ' + Math.max(0, r.shallowest).toFixed(1) + ' ft');
+        updateNav();
+      })
+      .catch(function (e) {
+        routeBusy = false; if (goId !== w.id) return;
+        route = null; routeKey = key;
+        routeFail = e.message === 'start' ? 'Your position is not in water deep enough to start a route'
+          : e.message === 'end' ? 'That pin is not in water at least ' + S.draft + ' ft deep'
+          : e.message === 'noroute' ? 'No route with at least ' + S.draft + ' ft of water — showing a straight line'
+          : 'Could not load depth data — showing a straight line';
+        toast(routeFail); updateNav();
+      });
+  }
+  function clearRoute() { route = null; routeKey = ''; routeFail = ''; }
+  // Where the boat is along the route: nearest point, distance off it, metres left, and a point a little ahead.
+  function progress(coords, lat, lon, ahead) {
+    var kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, best = { d: Infinity, i: 0, t: 0 };
+    for (var i = 0; i < coords.length - 1; i++) {
+      var ax = (coords[i][1] - lon) * kx, ay = (coords[i][0] - lat) * ky, bx = (coords[i + 1][1] - lon) * kx, by = (coords[i + 1][0] - lat) * ky;
+      var dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+      var d = Math.hypot(ax + t * dx, ay + t * dy);
+      if (d < best.d) best = { d: d, i: i, t: t };
+    }
+    function seg(i) { return Math.hypot((coords[i + 1][1] - coords[i][1]) * kx, (coords[i + 1][0] - coords[i][0]) * ky); }
+    function at(i, t) { return [coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t, coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t]; }
+    var left = seg(best.i) * (1 - best.t), look = null, run = left;
+    if (run >= ahead) look = at(best.i, best.t + ahead / seg(best.i));
+    for (var j = best.i + 1; j < coords.length - 1; j++) {
+      var sl = seg(j);
+      if (!look && run + sl >= ahead) look = at(j, (ahead - run) / sl);
+      run += sl; left += sl;
+    }
+    return { off: best.d, left: left, on: at(best.i, best.t), rest: coords.slice(best.i + 1), look: look || coords[coords.length - 1] };
+  }
   function updateNav() {
     var w = goId ? findWpt(goId) : null;
-    if (!w) { $('navbar').hidden = true; routeLine.setLatLngs([]); driveNav(null); return; }
+    if (!w) { $('navbar').hidden = true; routeLine.setLatLngs([]); navLine = null; clearRoute(); driveNav(null); return; }
     $('navbar').hidden = false; $('nbName').textContent = 'TO ' + w.name;
-    if (!fix) { $('nbInfo').textContent = 'Waiting for GPS…'; routeLine.setLatLngs([]); driveNav(w, null); return; }
-    var a = [fix.lat, fix.lon], b = [w.lat, w.lon], dist = map.distance(a, b);
-    routeLine.setLatLngs([a, b]);
-    var s = fmtDist(dist) + '  ·  ' + ('00' + Math.round(bearing(a, b)) % 360).slice(-3) + '°';
+    if (!fix) { $('nbInfo').textContent = 'Waiting for GPS…'; routeLine.setLatLngs([]); navLine = null; driveNav(w, null); return; }
+    var a = [fix.lat, fix.lon], b = [w.lat, w.lon], dist = map.distance(a, b), brg = bearing(a, b), note = '';
+    if (routeKey !== routeParams(w)) { route = null; routeFail = ''; planRoute(w); }
+    if (route) {
+      var p = progress(route.coords, fix.lat, fix.lon, Math.max(70, (lastSpd || 0) * 12));
+      // Strayed well off the line: work out a new route from here (at most every 10 s).
+      if (p.off > Math.max(60, fix.acc * 3) && Date.now() - routeAt > 10000) planRoute(w, true);
+      navLine = [a, p.on].concat(p.rest);
+      dist = p.left + p.off; brg = bearing(a, p.look);
+      routeLine.setStyle({ dashArray: null });
+    } else {
+      navLine = [a, b]; note = routeBusy ? 'Finding route…' : 'Straight line — not a safe route';
+      routeLine.setStyle({ dashArray: '4 10' });
+    }
+    routeLine.setLatLngs(navLine);
+    var s = fmtDist(dist) + '  ·  ' + ('00' + Math.round(brg) % 360).slice(-3) + '°';
     if (lastSpd !== null && lastSpd > 0.5) {
       var min = dist / lastSpd / 60;
       s += '  ·  ' + (min < 1 ? '<1 min' : min < 90 ? Math.round(min) + ' min' : (min / 60).toFixed(1) + ' hr');
     }
-    $('nbInfo').textContent = s;
-    driveNav(w, dist, bearing(a, b));
-    var near = dist < Math.max(30, fix.acc * 2);
+    $('nbInfo').textContent = note && !route ? s + '  ·  ' + (routeBusy ? 'routing…' : 'straight line') : s;
+    driveNav(w, dist, brg, note);
+    var near = map.distance(a, b) < Math.max(30, fix.acc * 2);
     if (near && !arrived) toast('Arrived at ' + w.name);
     arrived = near;
     if (openId && !$('wptSheet').hidden) { var o = findWpt(openId); if (o) $('wInfo').textContent = wptInfo(o); }
@@ -720,7 +780,7 @@
     if (dmap.getSource('track')) {
       dmap.getSource('track').setData(S.track && track.length > 1 ? line(track.slice(-3000).map(function (p) { return [p[1], p[0]]; })) : EMPTY);
       var w = goId ? findWpt(goId) : null;
-      dmap.getSource('route').setData(w ? line([[fix.lon, fix.lat], [w.lon, w.lat]]) : EMPTY);
+      dmap.getSource('route').setData(w && navLine ? line(navLine.map(function (p) { return [p[1], p[0]]; })) : EMPTY);
     }
     driveSoundings();
     updateTideTag();
@@ -733,17 +793,17 @@
       });
     }
   }
-  function driveNav(w, dist, brg) {
+  function driveNav(w, dist, brg, note) {
     $('dNav').hidden = !w; $('dStop').hidden = !w;
     if (!w) return;
     if (dist === null || dist === undefined) { $('dNavDist').textContent = '--'; $('dNavHint').textContent = w.name; return; }
     $('dNavDist').textContent = fmtDist(dist).toUpperCase();
-    var hint = w.name, rot = 0;
+    var hint = note ? note + ' · ' + w.name : w.name, rot = 0;
     if (course !== null && lastSpd !== null && lastSpd > 0.5) {
       var diff = ((brg - course + 540) % 360) - 180, a = Math.abs(diff), side = diff > 0 ? 'right' : 'left';
       rot = diff;
       hint = a < 10 ? 'Straight ahead' : a < 45 ? 'Bear ' + side : a < 135 ? 'Turn ' + side : 'Behind you';
-      hint += ' · ' + w.name;
+      hint = (note || hint) + ' · ' + w.name;
       var min = dist / lastSpd / 60;
       $('dEta').textContent = min < 1 ? '<1' : min < 90 ? String(Math.round(min)) : (min / 60).toFixed(1);
       $('dEtaL').textContent = min < 90 ? 'min' : 'hr';

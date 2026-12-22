@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="app.css?v=9">
+<link rel="stylesheet" href="app.css?v=10">
 </head>
 <body>
 <div id="map"></div>
@@ -169,6 +169,12 @@
   </label>
 
   <h2>Boat</h2>
+  <label class="row">Routes need at least
+    <select id="optDraft">
+      <option value="1.5">1.5 ft</option><option value="2">2 ft</option><option value="2.5">2.5 ft</option><option value="3">3 ft</option>
+      <option value="4">4 ft</option><option value="5">5 ft</option><option value="6">6 ft</option>
+    </select> of water
+  </label>
   <div class="row seg" id="segSpeed">
     <button data-v="kt">Knots</button>
     <button data-v="mph">MPH</button>
@@ -185,6 +191,7 @@
 
 <script src="vendor/leaflet.js"></script>
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=9"></script>
+<script src="router.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
