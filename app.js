@@ -273,7 +273,7 @@
   // ---- Waypoints
   var TYPES = [
     { k: 'wpt', e: '📍', n: 'Waypoint', c: '#ff8a00' }, { k: 'fish', e: '🎣', n: 'Fishing', c: '#0e7fd6' },
-    { k: 'dock', e: '🛥️', n: 'Dock', c: '#5b6b7a' }, { k: 'ramp', e: '🚤', n: 'Ramp', c: '#5b6b7a' },
+    { k: 'dock', e: '🛥️', n: 'Tie-up dock', c: '#5b6b7a' }, { k: 'ramp', e: '🚤', n: 'Ramp', c: '#5b6b7a' },
     { k: 'food', e: '🍔', n: 'Restaurant', c: '#c2410c' }, { k: 'fuel', e: '⛽', n: 'Fuel', c: '#b91c1c' },
     { k: 'anchor', e: '⚓', n: 'Anchorage', c: '#1e3a8a' }, { k: 'sand', e: '🏖️', n: 'Sandbar', c: '#c79a2b' },
     { k: 'rock', e: '⚠️', n: 'Rocks', c: '#111111' }, { k: 'shallow', e: '〰️', n: 'Shallow', c: '#7c2d12' },
