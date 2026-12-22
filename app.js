@@ -44,10 +44,11 @@
 
   // ---- Saved settings
   var defaults = { chart: 'depth', overlay: false, color: '0', depth: '2', safety: '6',
-                   speed: 'kt', track: true, awake: true, look: true, notes: false, tide: 'now', draft: '2.5' };
+                   speed: 'kt', track: true, awake: true, look: true, notes: false, tide: 'now', draft: '3' };
   var S = Object.assign({}, defaults, load('cn.settings', {}));
   // One-time switch for people who opened the earlier version: survey depth map and tide-adjusted depths.
   if (!S.v2) { S.chart = 'depth'; S.tide = 'now'; S.v2 = true; try { localStorage.setItem('cn.settings', JSON.stringify(S)); } catch (e) {} }
+  if (!S.v3) { S.draft = '3'; S.v3 = true; try { localStorage.setItem('cn.settings', JSON.stringify(S)); } catch (e) {} }
   function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   function $(id) { return document.getElementById(id); }
