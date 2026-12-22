@@ -25,6 +25,7 @@
 
 <!-- Right-side buttons -->
 <div id="buttons">
+  <button id="btnWpt" title="My spots">⚑</button>
   <button id="btnFollow" class="on" title="Follow my boat">◎</button>
   <button id="btnZoomIn" title="Zoom in">＋</button>
   <button id="btnZoomOut" title="Zoom out">－</button>
@@ -32,9 +33,44 @@
 </div>
 
 <div id="coords">--</div>
+<div id="cross" hidden></div>
+<button id="btnRecenter" hidden>◎ Back to my boat</button>
+<div id="toast" hidden></div>
+
+<!-- Go-to bar -->
+<div id="navbar" hidden>
+  <div class="nb-main"><div class="nb-name" id="nbName"></div><div class="nb-info" id="nbInfo"></div></div>
+  <button id="nbStop">Stop</button>
+</div>
+
+<!-- Waypoint list -->
+<div id="wptPanel" class="sheet" hidden>
+  <h2>My spots</h2>
+  <div class="row">
+    <button id="wAddCenter" class="plain">＋ At crosshair</button>
+    <button id="wAddBoat" class="plain">＋ At my boat</button>
+  </div>
+  <p class="fine">Tip: press and hold anywhere on the chart to drop a pin there, then pick what it is.</p>
+  <div id="wptList"></div>
+  <button id="wClose" class="plain wide">Close</button>
+</div>
+
+<!-- One waypoint -->
+<div id="wptSheet" class="sheet" hidden>
+  <h2>Pin</h2>
+  <input id="wName" type="text" maxlength="30" autocomplete="off" placeholder="Name">
+  <div id="wTypes"></div>
+  <textarea id="wNote" rows="2" maxlength="300" placeholder="Notes (tide, bait, depth, what to order…)"></textarea>
+  <div class="fine" id="wInfo"></div>
+  <div class="row">
+    <button id="wGo" class="plain go">Go to</button>
+    <button id="wDelete" class="plain danger">Delete</button>
+    <button id="wDone" class="plain">Done</button>
+  </div>
+</div>
 
 <!-- Settings panel -->
-<div id="panel" hidden>
+<div id="panel" class="sheet" hidden>
   <h2>Chart</h2>
   <div class="row seg" id="segChart">
     <button data-v="paper">NOAA chart</button>
@@ -65,6 +101,7 @@
     <button data-v="kt">Knots</button>
     <button data-v="mph">MPH</button>
   </div>
+  <label class="row"><input type="checkbox" id="optLook"> Look ahead (boat sits low, more chart in front)</label>
   <label class="row"><input type="checkbox" id="optTrack"> Draw my track</label>
   <label class="row"><input type="checkbox" id="optAwake"> Keep screen on</label>
   <div class="row"><button id="btnClearTrack" class="plain">Clear track</button>
