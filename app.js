@@ -452,7 +452,13 @@
     var open = $('wptPanel').hidden; closeSheets(); if (open) { drawList(); $('wptPanel').hidden = false; }
   });
   $('wClose').addEventListener('click', function () { $('wptPanel').hidden = true; });
-  $('wAddCenter').addEventListener('click', function () { var c = map.getCenter(); addWpt(c.lat, c.lng); });
+  $('wAddCenter').addEventListener('click', function () {
+    if (mode === 'drive') {      // no crosshair in drive view: open the chart so a spot can be picked
+      closeSheets(); setMode('chart'); setFollow(false);
+      toast('Slide the chart until the + is on the spot, then tap ⚑ again'); return;
+    }
+    var c = map.getCenter(); addWpt(c.lat, c.lng);
+  });
   $('wAddBoat').addEventListener('click', function () {
     if (!fix) { toast('No GPS position yet'); return; }
     addWpt(fix.lat, fix.lon);
@@ -651,9 +657,21 @@
   (function () {
     var el = $('drive'), pts = {}, lastDist = 0;
     function n() { return Object.keys(pts).length; }
+    var holdT = null, holdAt = null;
+    function cancelHold() { clearTimeout(holdT); holdT = null; }
+    el.addEventListener('pointerdown', function (e) {
+      cancelHold(); holdAt = [e.clientX, e.clientY];
+      // Press and hold on the water to drop a pin there.
+      holdT = setTimeout(function () {
+        if (!dmap || n() !== 1) return;
+        var r = el.getBoundingClientRect(), ll = dmap.unproject([holdAt[0] - r.left, holdAt[1] - r.top]);
+        addWpt(ll.lat, ll.lng); toast('Pin dropped');
+      }, 650);
+    });
     el.addEventListener('pointerdown', function (e) { pts[e.pointerId] = [e.clientX, e.clientY]; lastDist = 0; try { el.setPointerCapture(e.pointerId); } catch (x) {} });
     el.addEventListener('pointermove', function (e) {
       var p = pts[e.pointerId]; if (!p) return;
+      if (holdAt && Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 8) cancelHold();
       var dx = e.clientX - p[0], dy = e.clientY - p[1]; pts[e.pointerId] = [e.clientX, e.clientY];
       if (n() === 1) {
         dLook = ((dLook - dx * 0.35 + 540) % 360) - 180;
@@ -665,7 +683,7 @@
         lastDist = d;
       }
     });
-    function up(e) { delete pts[e.pointerId]; lastDist = 0; }
+    function up(e) { cancelHold(); delete pts[e.pointerId]; lastDist = 0; }
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     $('dCompass').addEventListener('click', function () { dLook = 0; dPitch = 70; driveView(); toast('View reset: behind the boat'); });
   })();
