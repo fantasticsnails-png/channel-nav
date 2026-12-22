@@ -43,9 +43,11 @@
   }
 
   // ---- Saved settings
-  var defaults = { chart: 'paper', overlay: false, color: '0', depth: '2', safety: '6',
+  var defaults = { chart: 'depth', overlay: false, color: '0', depth: '2', safety: '6',
                    speed: 'kt', track: true, awake: true, look: true, notes: false, tide: 'now' };
   var S = Object.assign({}, defaults, load('cn.settings', {}));
+  // One-time switch for people who opened the earlier version: survey depth map and tide-adjusted depths.
+  if (!S.v2) { S.chart = 'depth'; S.tide = 'now'; S.v2 = true; try { localStorage.setItem('cn.settings', JSON.stringify(S)); } catch (e) {} }
   function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   function $(id) { return document.getElementById(id); }
@@ -100,6 +102,8 @@
   });
   var depthLayer = null;
   function rebuildLayers() {
+    document.body.classList.toggle('depthchart', S.chart === 'depth');
+    if (typeof chartSoundings === 'function') setTimeout(chartSoundings, 0);
     if (depthLayer) { map.removeLayer(depthLayer); depthLayer = null; }
     if (S.chart === 'depth') {
       if (chartLayer) { map.removeLayer(chartLayer); chartLayer = null; }
@@ -485,17 +489,52 @@
         var v = d && d.data && parseFloat(d.data[0].v); if (isNaN(v)) throw 0;
         var before = tideUsed(); tideFt = v; tideName = best[1];
         $('tideInfo').textContent = 'Tide now: ' + (v >= 0 ? '+' : '') + v.toFixed(1) + ' ft above low-tide level (' + tideName + ' gauge)';
-        if (tideUsed() !== before) refreshDepth();
+        if (tideUsed() !== before) refreshDepth(); else updateTideTag();
       })
       .catch(function () { if (tideFt === null) $('tideInfo').textContent = 'Tide: not available right now'; });
   }
+  function updateTideTag() {
+    $('dTideTag').textContent = 'Depths in ft · ' + (S.tide === 'now' && tideFt !== null ? 'right now (tide ' + (tideFt >= 0 ? '+' : '') + tideFt.toFixed(1) + ')' : 'at low tide');
+  }
   function refreshDepth() {
     if (S.chart === 'depth') rebuildLayers();
+    updateTideTag();
     if (dmap && dmap.getSource('depth')) dmap.getSource('depth').setTiles([depthQuery() + '&bbox={bbox-epsg-3857}']);
     dDepthAt = 0; dDepthPos = null; if (fix) driveUpdate(lastSpd, true);
   }
   seg('segTide', 'tide', refreshDepth);
   fetchTide(); setInterval(fetchTide, 6 * 60000);
+
+  // Survey depth numbers on the look-around depth map: a grid that tightens as you zoom in.
+  var cSound = L.layerGroup().addTo(map), cSoundKey = '';
+  function chartSoundings() {
+    if (S.chart !== 'depth' || mode !== 'chart' || map.getZoom() < 12.5) { cSound.clearLayers(); cSoundKey = ''; return; }
+    var b = map.getBounds(), span = b.getEast() - b.getWest();
+    var step = [0.016, 0.008, 0.004, 0.002, 0.001, 0.0005, 0.00025, 0.000125].filter(function (x) { return span / x <= 7; })
+      .pop() || 0.016;
+    var sl = step * 0.9, pts = [];
+    for (var la = Math.ceil(b.getSouth() / sl) * sl; la <= b.getNorth(); la += sl)
+      for (var lo = Math.ceil(b.getWest() / step) * step; lo <= b.getEast(); lo += step) pts.push([+lo.toFixed(6), +la.toFixed(6)]);
+    if (!pts.length || pts.length > 200) return;
+    var key = step + '|' + pts[0] + '|' + pts[pts.length - 1] + '|' + tideUsed() + '|' + S.safety;
+    if (key === cSoundKey) return;
+    cSoundKey = key;
+    fetch(DEM + '/getSamples?f=json&returnFirstValueOnly=true&geometryType=esriGeometryMultipoint&geometry=' +
+      encodeURIComponent(JSON.stringify({ points: pts, spatialReference: { wkid: 4326 } })))
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (key !== cSoundKey) return;
+        cSound.clearLayers();
+        (d.samples || []).forEach(function (sm) {
+          var v = parseFloat(sm.value); if (isNaN(v)) return;
+          var ft = (-v - DATUM) / FT + tideUsed(); if (ft < 0.5) return;
+          var cls = 'dsound' + (ft < +S.safety / 2 ? ' bad' : ft < +S.safety ? ' warn' : '');
+          L.marker([sm.location.y, sm.location.x], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0],
+            html: '<span class="' + cls + '" style="position:absolute;transform:translate(-50%,-50%)">' + Math.floor(ft) + '</span>' }) }).addTo(cSound);
+        });
+      }).catch(function () { cSoundKey = ''; });
+  }
+  map.on('moveend', chartSoundings);
 
   // Tap the chart for the surveyed depth at that spot.
   map.on('click', function (e) {
@@ -621,7 +660,7 @@
       dmap.getSource('route').setData(w ? line([[fix.lon, fix.lat], [w.lon, w.lat]]) : EMPTY);
     }
     driveSoundings();
-    $('dTideTag').textContent = 'Depths in ft · ' + (S.tide === 'now' && tideFt !== null ? 'right now (tide +' + tideFt.toFixed(1) + ')' : 'at low tide');
+    updateTideTag();
     // Surveyed depth under the boat (not a depth sounder): refresh every few seconds while moving.
     var here = [fix.lat, fix.lon];
     if (Date.now() - dDepthAt > 4000 && (!dDepthPos || map.distance(dDepthPos, here) > 8)) {
@@ -655,7 +694,7 @@
     document.body.classList.toggle('drive', m === 'drive');
     $('btnMode').textContent = m === 'drive' ? '🗺️' : '🚤';
     if (m === 'drive') { dmap.resize(); driveUpdate(lastSpd, true); }
-    else { map.invalidateSize(); if (fix) setFollow(true); else paintFollow(); }
+    else { map.invalidateSize(); if (fix) setFollow(true); else paintFollow(); chartSoundings(); }
   }
   $('btnMode').addEventListener('click', function () { closeSheets(); setMode(mode === 'drive' ? 'chart' : 'drive'); wakeOn(); });
   $('dStop').addEventListener('click', function () { goId = null; saveWpts(); });

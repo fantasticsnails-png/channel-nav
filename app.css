@@ -145,7 +145,8 @@ body.drive #buttons { bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); }
   background-size: 197px 131px, 263px 189px, 151px 113px; background-position: 0 0, 40px 30px, 20px 10px;
   animation: glint 2.8s steps(4) infinite; }
 @keyframes glint { 0% { background-position: 0 0, 40px 30px, 20px 10px; opacity: .32; } 50% { background-position: 59px 35px, 131px 87px, 76px 44px; opacity: .2; } 100% { background-position: 0 0, 40px 30px, 20px 10px; opacity: .32; } }
-body:not(.drive) #dSky, body:not(.drive) #dGlint, body:not(.drive) #dTideTag { display: none !important; }
+body:not(.drive) #dSky, body:not(.drive) #dGlint, body:not(.drive):not(.depthchart) #dTideTag { display: none !important; }
+body.depthchart:not(.drive) #dTideTag { left: calc(env(safe-area-inset-left, 0px) + 10px); transform: none; bottom: calc(env(safe-area-inset-bottom, 0px) + 44px); }
 .dsound { font-size: 15px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; pointer-events: none;
   text-shadow: 0 0 3px #04263d, 0 0 3px #04263d, 0 1px 2px #04263d; }
 .dsound.warn { color: #ffe14a; }

@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="app.css?v=6">
+<link rel="stylesheet" href="app.css?v=7">
 </head>
 <body>
 <div id="map"></div>
@@ -138,9 +138,9 @@
 <div id="panel" class="sheet" hidden>
   <h2>Chart</h2>
   <div class="row seg" id="segChart">
+    <button data-v="depth">Depth map</button>
     <button data-v="paper">NOAA chart</button>
     <button data-v="enc">ECDIS style</button>
-    <button data-v="depth">Depth map</button>
     <button data-v="sat">Satellite</button>
   </div>
   <label class="row"><input type="checkbox" id="optOverlay"> Chart over satellite (see sandbars)</label>
@@ -185,6 +185,6 @@
 
 <script src="vendor/leaflet.js"></script>
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
