@@ -16,6 +16,8 @@
   var DEM = 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_all/ImageServer';
   var DATUM = 0.45;        // metres: NAVD88 sits this far above chart datum (MLLW) at St. Petersburg
   var mode = 'drive', tideFt = null, tideName = '';
+  var GAP = [-0.785, -0.755];   // metres NAVD88: the survey's "no measurement here" fill value
+  function isGap(ft) { return ft > 0.99 && ft < 1.1; }   // the same sliver as depth below low tide, in feet
 
   // Water colours by depth, from NOAA's high-resolution seafloor survey (about 10 ft per pixel).
   // [shallowest ft, deepest ft, colour]; depths are below low tide, or below the current tide level.
@@ -28,9 +30,17 @@
   function depthQuery() {
     var t = tideUsed(), rng = [], out = [], cm = [];
     function elev(ft) { return +(-((ft - t) * FT + DATUM)).toFixed(3); }
+    // The survey fills places it has no measurement for with one constant value (GAP). Cut that sliver
+    // out of whichever colour band it falls in and paint it grey instead of pretending it is 1 ft deep.
     BANDS.forEach(function (b, i) {
-      rng.push(b[1] > 900 ? -500 : elev(b[1]), elev(b[0])); out.push(i + 1); cm.push([i + 1].concat(b[2]));
+      var lo = b[1] > 900 ? -500 : elev(b[1]), hi = elev(b[0]);
+      cm.push([i + 1].concat(b[2]));
+      if (lo < GAP[0] && hi > GAP[1]) { rng.push(lo, GAP[0], GAP[1], hi); out.push(i + 1, i + 1); }
+      else if (hi > GAP[0] && hi <= GAP[1]) { if (lo < GAP[0]) { rng.push(lo, GAP[0]); out.push(i + 1); } }
+      else if (lo >= GAP[0] && lo < GAP[1]) { if (hi > GAP[1]) { rng.push(GAP[1], hi); out.push(i + 1); } }
+      else { rng.push(lo, hi); out.push(i + 1); }
     });
+    rng.push(GAP[0], GAP[1]); out.push(BANDS.length + 1); cm.push([BANDS.length + 1, 150, 160, 168]);
     var rule = { rasterFunction: 'Colormap', rasterFunctionArguments: { Colormap: cm, Raster: {
       rasterFunction: 'Remap', rasterFunctionArguments: { InputRanges: rng, OutputValues: out, AllowUnmatched: false } } } };
     return DEM + '/exportImage?f=image&bboxSR=3857&imageSR=3857&size=512,512&format=png32' +
@@ -597,7 +607,7 @@
         cSound.clearLayers();
         (d.samples || []).forEach(function (sm) {
           var v = parseFloat(sm.value); if (isNaN(v)) return;
-          if ((-v - DATUM) / FT < 0.25) return;
+          if ((-v - DATUM) / FT < 0.25 || isGap((-v - DATUM) / FT)) return;
           var ft = (-v - DATUM) / FT + tideUsed(); if (ft < 0.5) return;
           var cls = 'dsound' + (ft < +S.safety / 2 ? ' bad' : ft < +S.safety ? ' warn' : '');
           L.marker([sm.location.y, sm.location.x], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0],
@@ -612,6 +622,7 @@
     fetchDepth(e.latlng.lat, e.latlng.lng, function (ft) {
       if (ft === null) { toast('No depth data here'); return; }
       if (ft < -2.5) { toast('Dry land'); return; }
+      if (isGap(ft)) { toast('No depth measurement here (grey = gap in the survey). Treat as shallow.'); return; }
       if (ft < 0.25) { toast('No depth here: a canal the survey could not see into, or a flat that dries at low tide'); return; }
       var msg = 'About ' + Math.max(0, ft).toFixed(1) + ' ft at low tide';
       if (tideFt !== null) msg += ' · ' + Math.max(0, ft + tideFt).toFixed(1) + ' ft right now';
@@ -693,7 +704,7 @@
         dSound.forEach(function (m) { m.remove(); }); dSound = [];
         (d.samples || []).forEach(function (sm) {
           var v = parseFloat(sm.value); if (isNaN(v)) return;
-          if ((-v - DATUM) / FT < 0.25) return;
+          if ((-v - DATUM) / FT < 0.25 || isGap((-v - DATUM) / FT)) return;
           var ft = (-v - DATUM) / FT + tideUsed(); if (ft < 0.5) return;
           var el = document.createElement('div');
           el.className = 'dsound' + (ft < +S.safety / 2 ? ' bad' : ft < +S.safety ? ' warn' : '');
@@ -796,7 +807,7 @@
     if (Date.now() - dDepthAt > 4000 && (!dDepthPos || map.distance(dDepthPos, here) > 8)) {
       dDepthAt = Date.now(); dDepthPos = here;
       fetchDepth(fix.lat, fix.lon, function (ft) {
-        $('dDepth').textContent = (ft === null || ft < 0.25) ? '--' : '~' + Math.max(0, ft + tideUsed()).toFixed(0);
+        $('dDepth').textContent = (ft === null || ft < 0.25 || isGap(ft)) ? '--' : '~' + Math.max(0, ft + tideUsed()).toFixed(0);
       });
     }
   }

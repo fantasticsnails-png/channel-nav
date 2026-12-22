@@ -9,6 +9,7 @@
  */
 (function () {
   'use strict';
+  var GAP = [-0.785, -0.755], GAPCLASS = 200;
   var R = 6378137, FT = 0.3048, STEP = 0.5, LOW = -3, HIGH = 40;   // depth classes: half-foot steps, -3..40 ft
   function mx(lon) { return R * lon * Math.PI / 180; }
   function my(lat) { return R * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)); }
@@ -19,7 +20,15 @@
   function classRule(datum) {
     var rng = [], out = [], cm = [], n = Math.round((HIGH - LOW) / STEP);
     function elev(ft) { return +(-(ft * FT + datum)).toFixed(3); }
-    for (var i = 0; i < n; i++) { rng.push(elev(LOW + (i + 1) * STEP), elev(LOW + i * STEP)); out.push(i + 1); cm.push([i + 1, i + 1, 0, 0]); }
+    // GAP is the constant the survey uses where it has no measurement; give it its own class so it can be blocked.
+    for (var i = 0; i < n; i++) {
+      var lo = elev(LOW + (i + 1) * STEP), hi = elev(LOW + i * STEP); cm.push([i + 1, i + 1, 0, 0]);
+      if (lo < GAP[0] && hi > GAP[1]) { rng.push(lo, GAP[0], GAP[1], hi); out.push(i + 1, i + 1); }
+      else if (hi > GAP[0] && hi <= GAP[1]) { if (lo < GAP[0]) { rng.push(lo, GAP[0]); out.push(i + 1); } }
+      else if (lo >= GAP[0] && lo < GAP[1]) { if (hi > GAP[1]) { rng.push(GAP[1], hi); out.push(i + 1); } }
+      else { rng.push(lo, hi); out.push(i + 1); }
+    }
+    rng.push(GAP[0], GAP[1]); out.push(GAPCLASS); cm.push([GAPCLASS, GAPCLASS, 0, 0]);
     rng.push(-2000, elev(HIGH)); out.push(n + 1); cm.push([n + 1, n + 1, 0, 0]);
     return { rasterFunction: 'Colormap', rasterFunctionArguments: { Colormap: cm, Raster: {
       rasterFunction: 'Remap', rasterFunctionArguments: { InputRanges: rng, OutputValues: out, AllowUnmatched: false } } } };
@@ -39,7 +48,7 @@
         var px = g.getImageData(0, 0, W, H).data, depth = new Float32Array(W * H);
         for (var i = 0; i < W * H; i++) {
           var cls = px[i * 4 + 3] > 200 ? px[i * 4] : 0;
-          depth[i] = cls ? LOW + (cls - 1) * STEP + o.tide : -99;     // lower edge of the class: the cautious reading
+          depth[i] = cls === GAPCLASS ? -50 : cls ? LOW + (cls - 1) * STEP + o.tide : -99;   // -50 = no measurement, -99 = land;     // lower edge of the class: the cautious reading
         }
         return depth;
       });
@@ -115,7 +124,7 @@
       }
       for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
         i = y * W + x;
-        if (depth[i] < -90 || depth[i] >= o.minDepth) continue;   // land, or already deep enough
+        if (depth[i] < -40 || depth[i] >= o.minDepth) continue;   // land, or already deep enough
         for (var a = 0; a < 4; a++) if (landWithin(x, y, AX[a], AY[a]) && landWithin(x, y, -AX[a], -AY[a])) { canal[i] = 1; break; }
       }
       for (i = 0; i < N; i++) open[i] = (depth[i] >= o.minDepth || canal[i]) ? 1 : 0;
