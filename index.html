@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Channel Nav — Tampa Bay</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b1c2c">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="map"></div>
+
+<!-- Top readout -->
+<div id="hud">
+  <div class="cell"><div class="lbl">SPEED</div><div class="val"><span id="spd">--</span><small id="spdUnit">kt</small></div></div>
+  <div class="cell"><div class="lbl">COURSE</div><div class="val"><span id="cog">---</span><small>°</small></div></div>
+  <div class="cell"><div class="lbl">GPS</div><div class="val"><span id="acc">--</span><small id="accUnit">ft</small></div></div>
+</div>
+<div id="status" class="warn">Waiting for GPS…</div>
+
+<!-- Right-side buttons -->
+<div id="buttons">
+  <button id="btnFollow" class="on" title="Follow my boat">◎</button>
+  <button id="btnZoomIn" title="Zoom in">＋</button>
+  <button id="btnZoomOut" title="Zoom out">－</button>
+  <button id="btnMenu" title="Settings">☰</button>
+</div>
+
+<div id="coords">--</div>
+
+<!-- Settings panel -->
+<div id="panel" hidden>
+  <h2>Chart</h2>
+  <div class="row seg" id="segChart">
+    <button data-v="paper">NOAA chart</button>
+    <button data-v="enc">ECDIS style</button>
+    <button data-v="sat">Satellite</button>
+  </div>
+  <label class="row"><input type="checkbox" id="optOverlay"> Chart over satellite (see sandbars)</label>
+  <div class="row seg" id="segColor">
+    <button data-v="0">Day</button>
+    <button data-v="1">Dusk</button>
+    <button data-v="2">Night</button>
+  </div>
+
+  <h2>Depths</h2>
+  <div class="row seg" id="segDepth">
+    <button data-v="2">Feet</button>
+    <button data-v="1">Meters</button>
+  </div>
+  <label class="row">Shade water shallower than
+    <select id="optSafety">
+      <option value="3">3 ft</option><option value="4">4 ft</option><option value="6">6 ft</option>
+      <option value="8">8 ft</option><option value="10">10 ft</option><option value="12">12 ft</option>
+    </select>
+  </label>
+
+  <h2>Boat</h2>
+  <div class="row seg" id="segSpeed">
+    <button data-v="kt">Knots</button>
+    <button data-v="mph">MPH</button>
+  </div>
+  <label class="row"><input type="checkbox" id="optTrack"> Draw my track</label>
+  <label class="row"><input type="checkbox" id="optAwake"> Keep screen on</label>
+  <div class="row"><button id="btnClearTrack" class="plain">Clear track</button>
+    <button id="btnHome" class="plain">Go to home waters</button></div>
+
+  <p class="fine">Charts are official NOAA electronic navigational charts, loaded live. Shoals in the passes move between surveys and phone GPS is typically good to 10–15 ft — always confirm with the markers and your depth sounder.</p>
+  <button id="btnClose" class="plain wide">Close</button>
+</div>
+
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
