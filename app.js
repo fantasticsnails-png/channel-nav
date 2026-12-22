@@ -44,7 +44,7 @@
 
   // ---- Saved settings
   var defaults = { chart: 'paper', overlay: false, color: '0', depth: '2', safety: '6',
-                   speed: 'kt', track: true, awake: true, look: true, notes: false, tide: 'low' };
+                   speed: 'kt', track: true, awake: true, look: true, notes: false, tide: 'now' };
   var S = Object.assign({}, defaults, load('cn.settings', {}));
   function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -492,6 +492,7 @@
   function refreshDepth() {
     if (S.chart === 'depth') rebuildLayers();
     if (dmap && dmap.getSource('depth')) dmap.getSource('depth').setTiles([depthQuery() + '&bbox={bbox-epsg-3857}']);
+    dDepthAt = 0; dDepthPos = null; if (fix) driveUpdate(lastSpd, true);
   }
   seg('segTide', 'tide', refreshDepth);
   fetchTide(); setInterval(fetchTide, 6 * 60000);
@@ -508,7 +509,7 @@
   });
 
   // ---- Drive view: 3D chase camera behind the boat, water coloured by real depth
-  var dmap = null, dZoom = 16.2, dMarkers = [], dLast = null, dDepthAt = 0, dDepthPos = null;
+  var dmap = null, dZoom = 17, dMarkers = [], dLast = null, dDepthAt = 0, dDepthPos = null;
   var EMPTY = { type: 'FeatureCollection', features: [] };
   function line(coords) { return { type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: {} }; }
   function initDrive() {
@@ -521,25 +522,72 @@
           sources: {
             sat: { type: 'raster', tiles: [SAT], tileSize: 256, maxzoom: 18, attribution: 'Imagery: Esri' },
             depth: { type: 'raster', tiles: [depthQuery() + '&bbox={bbox-epsg-3857}'], tileSize: 512, maxzoom: 16, attribution: 'Depths: NOAA NCEI' },
+            land: { type: 'raster', tiles: [landQuery() + '&bbox={bbox-epsg-3857}'], tileSize: 512, maxzoom: 16 },
             aids: { type: 'raster', tileSize: 512, minzoom: 12, maxzoom: 17, attribution: 'Markers: NOAA',
               tiles: [WMS.paper + '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=6&STYLES=&CRS=EPSG:3857&WIDTH=512&HEIGHT=512&FORMAT=image/png&TRANSPARENT=true&BBOX={bbox-epsg-3857}'] },
             track: { type: 'geojson', data: EMPTY }, route: { type: 'geojson', data: EMPTY }
           },
           layers: [
-            { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': 0.35, 'raster-contrast': 0.1 } },
-            { id: 'depth', type: 'raster', source: 'depth', paint: { 'raster-opacity': 0.9 } },
+            { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': 0.5, 'raster-contrast': 0.1, 'raster-brightness-min': 0.08 } },
+            { id: 'land', type: 'raster', source: 'land', paint: { 'raster-opacity': 0.62 } },
+            { id: 'depth', type: 'raster', source: 'depth', paint: { 'raster-opacity': 0.95 } },
             { id: 'track', type: 'line', source: 'track', paint: { 'line-color': '#ff2fd0', 'line-width': 3, 'line-opacity': 0.8 } },
             { id: 'routeCase', type: 'line', source: 'route', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#1a1300', 'line-width': 12, 'line-opacity': 0.55 } },
             { id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#ffe14a', 'line-width': 7 } },
             { id: 'aids', type: 'raster', source: 'aids' }
           ],
-          sky: { 'sky-color': '#4aa8ee', 'horizon-color': '#ffe1b5', 'fog-color': '#cfe9f7',
+          sky: { 'sky-color': '#3d8fe6', 'horizon-color': '#ffcfa3', 'fog-color': '#ffe3c4',
                  'sky-horizon-blend': 0.7, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.55, 'atmosphere-blend': 0.6 }
         }
       });
       dmap.on('load', function () { drivePins(); driveUpdate(lastSpd, true); });
       return true;
     } catch (e) { dmap = null; return false; }
+  }
+  // Stylised land (sand at the waterline, greens above) painted over the satellite photo.
+  function landQuery() {
+    var rule = { rasterFunction: 'Colormap', rasterFunctionArguments: {
+      Colormap: [[1, 246, 228, 172], [2, 190, 220, 128], [3, 120, 188, 96], [4, 84, 164, 84]],
+      Raster: { rasterFunction: 'Remap', rasterFunctionArguments: {
+        InputRanges: [0.05, 0.8, 0.8, 1.6, 1.6, 4, 4, 900], OutputValues: [1, 2, 3, 4], AllowUnmatched: false } } } };
+    return DEM + '/exportImage?f=image&bboxSR=3857&imageSR=3857&size=512,512&format=png32' +
+      '&interpolation=RSP_BilinearInterpolation&renderingRule=' + encodeURIComponent(JSON.stringify(rule));
+  }
+  // Depth numbers on the water ahead of and around the boat, on a fixed ~90 m grid.
+  var dSound = [], dSoundKey = '', GL = 0.0008, GO = 0.0009;
+  function driveSoundings() {
+    if (!dmap || !fix || mode !== 'drive') return;
+    var gi = Math.round(fix.lat / GL), gj = Math.round(fix.lon / GO), sector = course === null ? -1 : Math.round(course / 45);
+    var key = gi + ',' + gj + ',' + sector + ',' + tideUsed() + ',' + S.safety;
+    if (key === dSoundKey) return;
+    dSoundKey = key;
+    var pts = [], r = (course || 0) * Math.PI / 180;
+    for (var a = -10; a <= 10; a++) for (var b = -10; b <= 10; b++) {
+      var lat = (gi + a) * GL, lon = (gj + b) * GO;
+      var dn = (lat - fix.lat) * 111320, de = (lon - fix.lon) * 111320 * Math.cos(fix.lat * Math.PI / 180);
+      var d = Math.sqrt(dn * dn + de * de), ahead = dn * Math.cos(r) + de * Math.sin(r);
+      var cross = Math.abs(-dn * Math.sin(r) + de * Math.cos(r));
+      if (d < 35 || d > 850) continue;
+      if (course !== null && (ahead < -90 || cross > 330)) continue;
+      if (course === null && d > 450) continue;
+      pts.push([+lon.toFixed(6), +lat.toFixed(6)]);
+    }
+    var mine = key;
+    fetch(DEM + '/getSamples?f=json&returnFirstValueOnly=true&geometryType=esriGeometryMultipoint&geometry=' +
+      encodeURIComponent(JSON.stringify({ points: pts, spatialReference: { wkid: 4326 } })))
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (mine !== dSoundKey || !dmap) return;
+        dSound.forEach(function (m) { m.remove(); }); dSound = [];
+        (d.samples || []).forEach(function (sm) {
+          var v = parseFloat(sm.value); if (isNaN(v)) return;
+          var ft = (-v - DATUM) / FT + tideUsed(); if (ft < 0.5) return;
+          var el = document.createElement('div');
+          el.className = 'dsound' + (ft < +S.safety / 2 ? ' bad' : ft < +S.safety ? ' warn' : '');
+          el.textContent = Math.floor(ft);
+          dSound.push(new maplibregl.Marker({ element: el }).setLngLat([sm.location.x, sm.location.y]).addTo(dmap));
+        });
+      }).catch(function () { dSoundKey = ''; });
   }
   function driveZoom(d) { dZoom = Math.max(13.5, Math.min(18, dZoom + d)); driveUpdate(lastSpd, true); }
   function drivePins() {
@@ -572,12 +620,14 @@
       var w = goId ? findWpt(goId) : null;
       dmap.getSource('route').setData(w ? line([[fix.lon, fix.lat], [w.lon, w.lat]]) : EMPTY);
     }
+    driveSoundings();
+    $('dTideTag').textContent = 'Depths in ft · ' + (S.tide === 'now' && tideFt !== null ? 'right now (tide +' + tideFt.toFixed(1) + ')' : 'at low tide');
     // Surveyed depth under the boat (not a depth sounder): refresh every few seconds while moving.
     var here = [fix.lat, fix.lon];
     if (Date.now() - dDepthAt > 4000 && (!dDepthPos || map.distance(dDepthPos, here) > 8)) {
       dDepthAt = Date.now(); dDepthPos = here;
       fetchDepth(fix.lat, fix.lon, function (ft) {
-        $('dDepth').textContent = ft === null ? '--' : '~' + Math.max(0, ft + (tideFt || 0)).toFixed(0);
+        $('dDepth').textContent = ft === null ? '--' : '~' + Math.max(0, ft + tideUsed()).toFixed(0);
       });
     }
   }
