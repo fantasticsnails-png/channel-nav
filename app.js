@@ -16,7 +16,7 @@
 
   // ---- Saved settings
   var defaults = { chart: 'paper', overlay: false, color: '0', depth: '2', safety: '6',
-                   speed: 'kt', track: true, awake: true, look: true };
+                   speed: 'kt', track: true, awake: true, look: true, notes: false };
   var S = Object.assign({}, defaults, load('cn.settings', {}));
   function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -36,7 +36,9 @@
   var chartLayer = null, satLayer = null;
 
   function displayParams() {
-    var safetyM = (+S.safety * FT).toFixed(2);
+    // Chart depth contours are metric (1.8 m, 3.6 m…); sit just under the chosen depth so water
+    // that starts exactly at it is not hatched as shallow.
+    var safetyM = (+S.safety * FT - 0.1).toFixed(2);
     return JSON.stringify({ ECDISParameters: { version: '10.9.1', DynamicParameters: { Parameter: [
       { name: 'ColorScheme', value: +S.color },
       { name: 'AreaSymbolizationType', value: 1 },   // plain boundaries: no pattern clutter over the water
@@ -54,7 +56,7 @@
 
   function makeChart(kind, transparent) {
     return L.tileLayer.wms(WMS[kind], {
-      layers: '0,1,2,3,4,5,6,7,8,9,10,11,12', format: 'image/png', version: '1.3.0',
+      layers: S.notes ? '0,1,2,3,4,5,6,7,9,10,11,12' : '0,1,2,3,4,6,7,9,10,11,12', format: 'image/png', version: '1.3.0',
       transparent: !!transparent, opacity: transparent ? 0.75 : 1,
       tileSize: 512, detectRetina: false, maxZoom: 19, keepBuffer: 3,
       display_params: displayParams(),
@@ -247,6 +249,7 @@
   seg('segDepth', 'depth', rebuildLayers);
   seg('segSpeed', 'speed', function () { $('spdUnit').textContent = S.speed; updateNav(); });
   check('optOverlay', 'overlay', rebuildLayers);
+  check('optNotes', 'notes', rebuildLayers);
   check('optTrack', 'track', function () { if (S.track) trackLine.addTo(map); else map.removeLayer(trackLine); });
   check('optAwake', 'awake', function () { if (S.awake) wakeOn(); else wakeOff(); });
   $('optSafety').value = S.safety;

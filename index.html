@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#0b1c2c">
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="app.css?v=3">
 </head>
 <body>
 <div id="map"></div>
@@ -78,6 +78,7 @@
     <button data-v="sat">Satellite</button>
   </div>
   <label class="row"><input type="checkbox" id="optOverlay"> Chart over satellite (see sandbars)</label>
+  <label class="row"><input type="checkbox" id="optNotes"> Show caution areas and info boxes</label>
   <div class="row seg" id="segColor">
     <button data-v="0">Day</button>
     <button data-v="1">Dusk</button>
@@ -89,7 +90,7 @@
     <button data-v="2">Feet</button>
     <button data-v="1">Meters</button>
   </div>
-  <label class="row">Shade water shallower than
+  <label class="row">Darker blue + hatching = shallower than
     <select id="optSafety">
       <option value="3">3 ft</option><option value="4">4 ft</option><option value="6">6 ft</option>
       <option value="8">8 ft</option><option value="10">10 ft</option><option value="12">12 ft</option>
@@ -112,6 +113,6 @@
 </div>
 
 <script src="vendor/leaflet.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
