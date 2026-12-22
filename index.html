@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="app.css?v=7">
+<link rel="stylesheet" href="app.css?v=8">
 </head>
 <body>
 <div id="map"></div>
@@ -32,7 +32,7 @@
 </div>
 <div id="dGlint"></div>
 <div id="boat3d">
-  <svg viewBox="0 0 240 520" id="boatSvg">
+  <div id="boatTurn"><svg viewBox="0 0 240 520" id="boatSvg">
     <defs>
       <linearGradient id="wakeGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".5" stop-color="#eafcff" stop-opacity=".85"/><stop offset="1" stop-color="#bff3f0" stop-opacity="0"/></linearGradient>
       <filter id="foamA" x="-20%" y="-10%" width="140%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.045 0.022" numOctaves="3" seed="4"/><feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 2.6 -1.0"/><feComposite in2="SourceGraphic" operator="in"/></filter>
@@ -64,7 +64,7 @@
     <!-- outboard -->
     <rect x="107" y="200" width="26" height="34" rx="8" fill="#15181d" stroke="#000" stroke-width="1.5"/>
     <rect x="112" y="205" width="16" height="8" rx="3" fill="#3a4250"/>
-  </svg>
+  </svg></div>
 </div>
 <div id="dTideTag"></div>
 <div id="dCompass"><svg viewBox="0 0 48 48" id="dCompassSvg"><path d="M24 6 L31 26 L24 22 L17 26Z" fill="#ff5a3c"/><text x="24" y="40" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">N</text></svg></div>
@@ -185,6 +185,6 @@
 
 <script src="vendor/leaflet.js"></script>
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

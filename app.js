@@ -556,7 +556,7 @@
     try {
       dmap = new maplibregl.Map({
         container: 'drive', interactive: false, attributionControl: { compact: true }, maxPitch: 80,
-        center: [fix ? fix.lon : HOME[1], fix ? fix.lat : HOME[0]], zoom: dZoom, pitch: 70, bearing: course || 0,
+        center: [fix ? fix.lon : HOME[1], fix ? fix.lat : HOME[0]], zoom: dZoom, pitch: 70, bearing: course || 0, padding: { top: Math.round(window.innerHeight * 0.5), bottom: 0, left: 0, right: 0 },
         style: { version: 8,
           sources: {
             sat: { type: 'raster', tiles: [SAT], tileSize: 256, maxzoom: 18, attribution: 'Imagery: Esri' },
@@ -579,7 +579,8 @@
                  'sky-horizon-blend': 0.7, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.55, 'atmosphere-blend': 0.6 }
         }
       });
-      dmap.on('load', function () { drivePins(); driveUpdate(lastSpd, true); });
+      dmap.on('load', function () { drivePins(); driveView(); });
+      window._dmap = dmap;
       return true;
     } catch (e) { dmap = null; return false; }
   }
@@ -628,7 +629,47 @@
         });
       }).catch(function () { dSoundKey = ''; });
   }
-  function driveZoom(d) { dZoom = Math.max(13.5, Math.min(18, dZoom + d)); driveUpdate(lastSpd, true); }
+  // Looking around in drive view: drag sideways to swing the camera, up/down to tilt, pinch to zoom.
+  // Tap the compass to go back to straight behind the boat.
+  var dBase = 0, dLook = 0, dPitch = 70;
+  function driveSky() {
+    // Where the horizon falls on screen for this tilt (camera focal length is 1.5 x screen height,
+    // and the boat sits three quarters of the way down).
+    var H = window.innerHeight, y = 0.761 * H - 1.5 * H * Math.tan((90 - dPitch) * Math.PI / 180);
+    $('dSky').style.height = Math.max(0, Math.round(y)) + 'px';
+    $('dGlint').style.top = Math.max(0, Math.round(y)) + 'px';
+  }
+  function driveView() {
+    if (!dmap) return;
+    if (fix) { driveUpdate(lastSpd, true); return; }
+    dmap.jumpTo({ bearing: dBase + dLook, pitch: dPitch, zoom: dZoom, padding: { top: Math.round(window.innerHeight * 0.5), bottom: 0, left: 0, right: 0 } });
+    $('dCompassSvg').style.transform = 'rotate(' + (-(dBase + dLook)) + 'deg)';
+    $('boatTurn').style.transform = 'rotate(' + (-dLook) + 'deg)';
+    $('dCompass').classList.toggle('off', Math.abs(dLook) > 1 || Math.abs(dPitch - 70) > 1);
+    driveSky();
+  }
+  (function () {
+    var el = $('drive'), pts = {}, lastDist = 0;
+    function n() { return Object.keys(pts).length; }
+    el.addEventListener('pointerdown', function (e) { pts[e.pointerId] = [e.clientX, e.clientY]; lastDist = 0; try { el.setPointerCapture(e.pointerId); } catch (x) {} });
+    el.addEventListener('pointermove', function (e) {
+      var p = pts[e.pointerId]; if (!p) return;
+      var dx = e.clientX - p[0], dy = e.clientY - p[1]; pts[e.pointerId] = [e.clientX, e.clientY];
+      if (n() === 1) {
+        dLook = ((dLook - dx * 0.35 + 540) % 360) - 180;
+        dPitch = Math.max(35, Math.min(78, dPitch - dy * 0.15));
+        driveView();
+      } else if (n() === 2) {
+        var k = Object.keys(pts), a = pts[k[0]], b = pts[k[1]], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (lastDist) { dZoom = Math.max(13.5, Math.min(18.5, dZoom + Math.log2(d / lastDist))); driveView(); }
+        lastDist = d;
+      }
+    });
+    function up(e) { delete pts[e.pointerId]; lastDist = 0; }
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    $('dCompass').addEventListener('click', function () { dLook = 0; dPitch = 70; driveView(); toast('View reset: behind the boat'); });
+  })();
+  function driveZoom(d) { dZoom = Math.max(13.5, Math.min(18.5, dZoom + d)); driveView(); }
   function drivePins() {
     if (!dmap) return;
     dMarkers.forEach(function (m) { m.remove(); }); dMarkers = [];
@@ -648,12 +689,16 @@
     $('boat3d').classList.toggle('moving', moving);
     if (!goId) { $('dEta').textContent = course === null ? '---°' : ('00' + Math.round(course) % 360).slice(-3) + '°'; $('dEtaL').textContent = 'course'; }
     if (!dmap || mode !== 'drive' || !fix) return;
-    var view = { center: [fix.lon, fix.lat], zoom: dZoom, pitch: 70, bearing: course === null ? dmap.getBearing() : course,
+    if (course !== null) dBase = course;
+    var view = { center: [fix.lon, fix.lat], zoom: dZoom, pitch: dPitch, bearing: dBase + dLook,
                  padding: { top: Math.round(window.innerHeight * 0.5), bottom: 0, left: 0, right: 0 } };
     if (snap || !dLast) dmap.jumpTo(view);
     else { view.duration = Math.min(1500, Math.max(300, Date.now() - dLast)); view.easing = function (t) { return t; }; dmap.easeTo(view); }
     dLast = Date.now();
     $('dCompassSvg').style.transform = 'rotate(' + (-view.bearing) + 'deg)';
+    $('boatTurn').style.transform = 'rotate(' + (-dLook) + 'deg)';
+    $('dCompass').classList.toggle('off', Math.abs(dLook) > 1 || Math.abs(dPitch - 70) > 1);
+    driveSky();
     if (dmap.getSource('track')) {
       dmap.getSource('track').setData(S.track && track.length > 1 ? line(track.slice(-3000).map(function (p) { return [p[1], p[0]]; })) : EMPTY);
       var w = goId ? findWpt(goId) : null;
